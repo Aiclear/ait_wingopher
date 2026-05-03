@@ -42,10 +42,10 @@ body {
   width: var(--sidebar-width);
   background-color: var(--sidebar-bg);
   border-right: 1px solid var(--border-color);
-  padding: 32px 16px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
   transition: width 0.2s ease;
   position: relative;
   flex-shrink: 0;
@@ -53,7 +53,7 @@ body {
 
 .sidebar.collapsed {
   --sidebar-width: 60px;
-  padding: 32px 8px;
+  padding: 16px 8px;
 }
 
 .sidebar-toggle {
@@ -80,12 +80,61 @@ body {
   right: 18px;
 }
 
+/* SIDEBAR TABS */
+.sidebar-tabs {
+  display: flex;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  padding: 4px;
+  border-radius: var(--radius-md);
+}
+
+.sidebar-tab {
+  flex: 1;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: all 0.15s ease;
+}
+
+.sidebar-tab:hover:not(.active) {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.sidebar-tab.active {
+  background: var(--accent-color);
+  color: #000;
+}
+
+.sidebar.collapsed .sidebar-tabs {
+  flex-direction: column;
+}
+
+.sidebar.collapsed .sidebar-tab {
+  padding: 10px;
+  font-size: 1.2rem;
+}
+
 .sidebar-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding-right: 8px;
   overflow: hidden;
+}
+
+.sidebar-header h2 {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
 }
 
 .container.sidebar-collapsed .sidebar-header h2,
@@ -1292,15 +1341,5 @@ r { background: #475569; }
   color: var(--text-dim);
 }
 
-/* ========== TWO SIDEBAR LAYOUT ========== */
-.sidebars-container {
-  display: flex;
-  flex-shrink: 0;
-}
 
-.sidebar-divider {
-  width: 1px;
-  background: var(--border-color);
-  flex-shrink: 0;
-}
 

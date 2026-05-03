@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
 	"strings"
 	"wingopher/internal/models"
@@ -53,12 +54,15 @@ func (i *WingetInstaller) Install(ctx context.Context, app models.AppData, onLog
 
 func (i *WingetInstaller) InstallWithOptions(ctx context.Context, app models.AppData, installDir string, customArgs string, onLog func(string)) (string, error) {
 	args := []string{"install", "--id", app.Winget, "--exact", "--silent", "--accept-source-agreements", "--accept-package-agreements"}
-	if source := i.determineSource(app.Winget); source != "" {
+	source := i.determineSource(app.Winget)
+	if source != "" {
 		args = append(args, "--source", source)
 	}
 
-	if installDir != "" {
+	if installDir != "" && source == "winget" {
 		args = append(args, "--location", installDir)
+	} else if installDir != "" && source == "msstore" {
+		slog.Warn("Skipping --location parameter for MS Store app", "app", app.Winget)
 	}
 
 	if customArgs != "" {
@@ -66,6 +70,7 @@ func (i *WingetInstaller) InstallWithOptions(ctx context.Context, app models.App
 		args = append(args, extraArgs...)
 	}
 
+	slog.Info("Running winget install", "args", args)
 	return i.runWingetCommand(ctx, args, onLog)
 }
 
