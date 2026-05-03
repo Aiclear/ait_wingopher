@@ -14,6 +14,7 @@ type Installer interface {
 	IsAdmin() bool
 	CheckWinget() bool
 	Install(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
+	InstallWithOptions(ctx context.Context, app models.AppData, installDir string, customArgs string, onLog func(string)) (string, error)
 	Uninstall(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
 	Upgrade(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
 	GetAppsWithUpdates(ctx context.Context) (map[string]bool, error)
@@ -47,6 +48,24 @@ func (i *WingetInstaller) Install(ctx context.Context, app models.AppData, onLog
 	if source := i.determineSource(app.Winget); source != "" {
 		args = append(args, "--source", source)
 	}
+	return i.runWingetCommand(ctx, args, onLog)
+}
+
+func (i *WingetInstaller) InstallWithOptions(ctx context.Context, app models.AppData, installDir string, customArgs string, onLog func(string)) (string, error) {
+	args := []string{"install", "--id", app.Winget, "--exact", "--silent", "--accept-source-agreements", "--accept-package-agreements"}
+	if source := i.determineSource(app.Winget); source != "" {
+		args = append(args, "--source", source)
+	}
+
+	if installDir != "" {
+		args = append(args, "--location", installDir)
+	}
+
+	if customArgs != "" {
+		extraArgs := strings.Fields(customArgs)
+		args = append(args, extraArgs...)
+	}
+
 	return i.runWingetCommand(ctx, args, onLog)
 }
 
