@@ -36,8 +36,8 @@ export function useInstallManager() {
                 GetSources(),
                 GetSystemSources()
             ]);
-            setSources(savedSources);
-            setSystemSources(sysSources);
+            setSources(savedSources as Source[]);
+            setSystemSources(sysSources as Source[]);
         } catch (error) {
             console.error('Failed to load sources:', error);
         } finally {
@@ -173,7 +173,7 @@ export function useInstallManager() {
             const updated = prev.map(s => 
                 s.id === sourceId ? { ...s, enabled: !s.enabled } : s
             );
-            SaveSources(updated);
+            SaveSources(updated as any);
             return updated;
         });
     }, []);

@@ -3,7 +3,7 @@ export type SourceType = 'winget' | 'msstore' | 'custom';
 export interface Source {
     id: string;
     name: string;
-    type: SourceType;
+    type: string;
     url: string;
     enabled: boolean;
     is_built_in: boolean;

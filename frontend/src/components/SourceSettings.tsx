@@ -12,13 +12,13 @@ interface SourceSettingsProps {
     isLoading: boolean;
 }
 
-const SOURCE_TYPE_ICONS: Record<SourceType, string> = {
+const SOURCE_TYPE_ICONS: Record<string, string> = {
     'winget': '📦',
     'msstore': '🏪',
     'custom': '🔧'
 };
 
-const SOURCE_TYPE_LABELS: Record<SourceType, string> = {
+const SOURCE_TYPE_LABELS: Record<string, string> = {
     'winget': 'Winget Repository',
     'msstore': 'Microsoft Store',
     'custom': 'Custom Repository'
