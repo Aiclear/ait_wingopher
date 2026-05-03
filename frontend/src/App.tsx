@@ -4,9 +4,11 @@ import { useInstallManager } from './hooks/useInstallManager';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { AppListItem } from './components/AppListItem';
+import { AppDetailPanel } from './components/AppDetailPanel';
 import { Terminal } from './components/Terminal';
 import { Splash } from './components/Splash';
 import { ConfirmModal } from './components/ConfirmModal';
+import { AppData, AppVersion, ConflictCheckResult } from './types';
 
 function App() {
     const {
@@ -29,7 +31,11 @@ function App() {
         selectAll,
         clearSelection,
         refreshInstalled,
-        isLoading
+        isLoading,
+        getAppById,
+        getAppVersions,
+        checkConflicts,
+        isLoadingVersionsForApp
     } = useInstallManager();
 
     const [showTerminal, setShowTerminal] = useState(false);
@@ -37,6 +43,10 @@ function App() {
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
         return localStorage.getItem('sidebar_collapsed') === 'true';
     });
+    
+    const [selectedDetailAppId, setSelectedDetailAppId] = useState<string | null>(null);
+    const [appVersions, setAppVersions] = useState<AppVersion[]>([]);
+    const [conflictCheck, setConflictCheck] = useState<ConflictCheckResult | null>(null);
 
     const toggleSidebar = useCallback(() => {
         setIsSidebarCollapsed(prev => {
@@ -55,6 +65,45 @@ function App() {
             document.removeEventListener('contextmenu', handleContextMenu);
         };
     }, []);
+
+    const selectedDetailApp = selectedDetailAppId ? getAppById(selectedDetailAppId) : null;
+    const isLoadingVersions = selectedDetailApp ? isLoadingVersionsForApp(selectedDetailApp.winget) : false;
+
+    useEffect(() => {
+        if (!selectedDetailAppId) {
+            setAppVersions([]);
+            setConflictCheck(null);
+            return;
+        }
+
+        const app = getAppById(selectedDetailAppId);
+        if (!app) {
+            return;
+        }
+
+        checkConflicts(selectedDetailAppId).then(conflicts => {
+            setConflictCheck(conflicts);
+        });
+
+        if (app.winget && app.winget !== 'na') {
+            getAppVersions(selectedDetailAppId).then(versions => {
+                setAppVersions(versions);
+            });
+        }
+    }, [selectedDetailAppId, getAppById, getAppVersions, checkConflicts]);
+
+    const handleSelectDetail = useCallback((id: string) => {
+        setSelectedDetailAppId(prev => prev === id ? null : id);
+    }, []);
+
+    const handleCloseDetail = useCallback(() => {
+        setSelectedDetailAppId(null);
+    }, []);
+
+    const handleInstallFromDetail = useCallback((appId: string, version?: string) => {
+        install([appId], version);
+        setShowTerminal(true);
+    }, [install]);
 
     const handleInstall = useCallback(() => {
         install();
@@ -81,12 +130,16 @@ function App() {
         }
     }, [confirmUninstall, uninstall]);
 
+    const isAppInstalling = (appId: string) => {
+        return statuses[appId]?.status === 'installing';
+    };
+
     if (isLoading) {
         return <Splash />;
     }
 
     return (
-        <div className={`container ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+        <div className={`container ${isSidebarCollapsed ? 'sidebar-collapsed' : ''} ${selectedDetailApp ? 'detail-panel-open' : ''}`}>
             <Sidebar 
                 categories={categories}
                 selectedCategory={selectedCategory}
@@ -135,8 +188,10 @@ function App() {
                                 isSelected={selectedApps.has(app.id)}
                                 isInstalled={installedApps.has(app.id)}
                                 hasUpdate={appsWithUpdates.has(app.id)}
+                                isActive={selectedDetailAppId === app.id}
                                 status={statuses[app.id]}
                                 onToggle={toggleApp}
+                                onSelectDetail={handleSelectDetail}
                                 onUninstall={handleUninstallRequest}
                                 onUpgrade={handleUpgrade}
                             />
@@ -176,6 +231,20 @@ function App() {
                     />
                 )}
             </main>
+
+            <AppDetailPanel
+                app={selectedDetailApp || null}
+                isInstalled={selectedDetailAppId ? installedApps.has(selectedDetailAppId) : false}
+                hasUpdate={selectedDetailAppId ? appsWithUpdates.has(selectedDetailAppId) : false}
+                versions={appVersions}
+                conflictCheck={conflictCheck || undefined}
+                isLoadingVersions={isLoadingVersions}
+                onClose={handleCloseDetail}
+                onInstall={handleInstallFromDetail}
+                onUninstall={handleUninstallRequest}
+                onUpgrade={handleUpgrade}
+                isInstalling={selectedDetailAppId ? isAppInstalling(selectedDetailAppId) : false}
+            />
         </div>
     );
 }

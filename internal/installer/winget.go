@@ -14,11 +14,14 @@ type Installer interface {
 	IsAdmin() bool
 	CheckWinget() bool
 	Install(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
+	InstallWithVersion(ctx context.Context, app models.AppData, version string, onLog func(string)) (string, error)
 	Uninstall(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
 	Upgrade(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
 	GetAppsWithUpdates(ctx context.Context) (map[string]bool, error)
 	IsInstalled(ctx context.Context, wingetID string) bool
 	GetInstalledIDs(ctx context.Context) (map[string]bool, error)
+	GetInstalledVersion(ctx context.Context, wingetID string) string
+	GetAppVersions(ctx context.Context, wingetID string) []models.AppVersion
 	GetCleanErrorMessage(err error, output string) string
 }
 
@@ -44,6 +47,17 @@ func (i *WingetInstaller) CheckWinget() bool {
 
 func (i *WingetInstaller) Install(ctx context.Context, app models.AppData, onLog func(string)) (string, error) {
 	args := []string{"install", "--id", app.Winget, "--exact", "--silent", "--accept-source-agreements", "--accept-package-agreements"}
+	if source := i.determineSource(app.Winget); source != "" {
+		args = append(args, "--source", source)
+	}
+	return i.runWingetCommand(ctx, args, onLog)
+}
+
+func (i *WingetInstaller) InstallWithVersion(ctx context.Context, app models.AppData, version string, onLog func(string)) (string, error) {
+	args := []string{"install", "--id", app.Winget, "--exact", "--silent", "--accept-source-agreements", "--accept-package-agreements"}
+	if version != "" && version != "latest" {
+		args = append(args, "--version", version)
+	}
 	if source := i.determineSource(app.Winget); source != "" {
 		args = append(args, "--source", source)
 	}
@@ -218,4 +232,156 @@ func (i *WingetInstaller) GetCleanErrorMessage(err error, output string) string 
 		return "Busy (Another install running)"
 	}
 	return "Operation failed"
+}
+
+func (i *WingetInstaller) GetInstalledVersion(ctx context.Context, wingetID string) string {
+	if wingetID == "" || wingetID == "na" {
+		return ""
+	}
+	cmd := exec.CommandContext(ctx, "cmd", "/c", "set Microsoft.Winget.Settings_TermWidth=500 && chcp 65001 > nul && winget list --id", wingetID, "--exact")
+	cmd.SysProcAttr = getSysProcAttr()
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	fmt.Println("version output: ", string(output))
+	return i.parseVersionFromListOutput(string(output), wingetID)
+}
+
+func (i *WingetInstaller) parseVersionFromListOutput(output, wingetID string) string {
+	output = strings.ReplaceAll(output, "\r", "")
+	lines := strings.Split(output, "\n")
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+			continue
+		}
+
+		lowerLine := strings.ToLower(trimmed)
+		lowerID := strings.ToLower(wingetID)
+
+		if strings.Contains(lowerLine, lowerID) {
+			fields := strings.Fields(trimmed)
+			if len(fields) >= 2 {
+				for _, field := range fields {
+					if i.looksLikeVersion(field) {
+						return field
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (i *WingetInstaller) looksLikeVersion(s string) bool {
+	if len(s) < 1 {
+		return false
+	}
+	if (s[0] >= '0' && s[0] <= '9') || s[0] == 'v' || s[0] == 'V' {
+		return true
+	}
+	return strings.Contains(s, ".")
+}
+
+func (i *WingetInstaller) GetAppVersions(ctx context.Context, wingetID string) []models.AppVersion {
+	if wingetID == "" || wingetID == "na" {
+		return []models.AppVersion{}
+	}
+
+	defaultVersions := []models.AppVersion{
+		{
+			Version:  "latest",
+			IsLatest: true,
+			Source:   i.determineSource(wingetID),
+		},
+	}
+
+	cmd := exec.CommandContext(ctx, "cmd", "/c", "set Microsoft.Winget.Settings_TermWidth=500 && chcp 65001 > nul && winget show --id", wingetID, "--exact", "--versions")
+	cmd.SysProcAttr = getSysProcAttr()
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return defaultVersions
+	}
+
+	parsedVersions := i.parseVersionsFromVersionsOutput(string(output))
+	if len(parsedVersions) > 0 {
+		return parsedVersions
+	}
+
+	return defaultVersions
+}
+
+func (i *WingetInstaller) parseVersionsFromVersionsOutput(output string) []models.AppVersion {
+	output = strings.ReplaceAll(output, "\r", "")
+	lines := strings.Split(output, "\n")
+
+	versions := []models.AppVersion{}
+	var headerLineIndex = -1
+	var separatorLineIndex = -1
+
+	for idx, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		lowerLine := strings.ToLower(trimmed)
+
+		if strings.Contains(lowerLine, "version") && strings.Contains(lowerLine, "source") {
+			headerLineIndex = idx
+		}
+
+		if headerLineIndex >= 0 && strings.HasPrefix(trimmed, "-") && strings.Contains(trimmed, "-") && len(trimmed) > 5 {
+			separatorLineIndex = idx
+			break
+		}
+	}
+
+	if separatorLineIndex < 0 {
+		for idx, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "-") && len(trimmed) > 10 {
+				separatorLineIndex = idx
+			}
+		}
+	}
+
+	for idx := separatorLineIndex + 1; idx < len(lines); idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+			continue
+		}
+
+		if strings.Contains(strings.ToLower(trimmed), "found") ||
+			strings.Contains(strings.ToLower(trimmed), "package") ||
+			strings.Contains(strings.ToLower(trimmed), "failed") ||
+			strings.Contains(strings.ToLower(trimmed), "error") {
+			continue
+		}
+
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 1 {
+			versionStr := fields[0]
+			if i.looksLikeVersion(versionStr) {
+				isLatest := len(versions) == 0
+				source := "winget"
+				if len(fields) >= 2 {
+					source = fields[len(fields)-1]
+				}
+
+				versions = append(versions, models.AppVersion{
+					Version:  versionStr,
+					IsLatest: isLatest,
+					Source:   source,
+				})
+			}
+		}
+	}
+
+	if len(versions) > 0 && versions[0].IsLatest {
+		latestVersion := versions[0].Version
+		for idx := range versions {
+			versions[idx].IsLatest = versions[idx].Version == latestVersion
+		}
+	}
+
+	return versions
 }
