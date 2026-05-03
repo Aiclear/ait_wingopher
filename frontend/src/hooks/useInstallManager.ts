@@ -1,7 +1,31 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { GetApps, InstallApps, UninstallApp, IsAdmin, CheckWinget, CheckInstalled, GetInstalledApps, GetAppsWithUpdates, UpgradeApp } from "../../wailsjs/go/app/App";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
-import { AppData, InstallStatus } from '../types';
+import { AppData, InstallStatus, AppVersion, ConflictCheckResult } from '../types';
+
+interface VersionCache {
+    [appId: string]: {
+        versions: AppVersion[];
+        timestamp: number;
+    };
+}
+
+const VERSION_CACHE_TTL = 5 * 60 * 1000;
+
+declare global {
+    interface Window {
+        go?: {
+            app?: {
+                App?: {
+                    GetAppVersions?: (id: string) => Promise<AppVersion[]>;
+                    GetInstalledVersion?: (id: string) => Promise<string>;
+                    InstallAppWithVersion?: (id: string, version: string) => Promise<void>;
+                    CheckConflicts?: (id: string) => Promise<ConflictCheckResult>;
+                };
+            };
+        };
+    }
+}
 
 export function useInstallManager() {
     const [apps, setApps] = useState<AppData[]>([]);
@@ -14,6 +38,9 @@ export function useInstallManager() {
     const [installedApps, setInstalledApps] = useState<Set<string>>(new Set());
     const [appsWithUpdates, setAppsWithUpdates] = useState<Set<string>>(new Set());
     const [isLoading, setIsLoading] = useState(true);
+    
+    const [versionCache, setVersionCache] = useState<VersionCache>({});
+    const [loadingVersions, setLoadingVersions] = useState<Set<string>>(new Set());
 
     const refreshInstalled = useCallback(async () => {
         const [installed, updates] = await Promise.all([
@@ -107,9 +134,25 @@ export function useInstallManager() {
         });
     }, []);
 
-    const install = useCallback(() => {
-        InstallApps(Array.from(selectedApps));
-    }, [selectedApps]);
+    const installWithVersion = useCallback(async (appId: string, version?: string) => {
+        const backendMethod = window.go?.app?.App?.InstallAppWithVersion;
+        
+        if (backendMethod && version && version !== 'latest') {
+            await backendMethod(appId, version);
+        } else {
+            InstallApps([appId]);
+        }
+    }, []);
+
+    const install = useCallback((appIds?: string[], version?: string) => {
+        const ids = appIds || Array.from(selectedApps);
+        
+        if (version && version !== 'latest' && ids.length === 1) {
+            installWithVersion(ids[0], version);
+        } else {
+            InstallApps(ids);
+        }
+    }, [selectedApps, installWithVersion]);
 
     const uninstall = useCallback((id: string) => {
         UninstallApp(id);
@@ -128,6 +171,107 @@ export function useInstallManager() {
         setSelectedApps(new Set());
     }, []);
 
+    const getAppById = useCallback((id: string): AppData | undefined => {
+        return apps.find(app => app.id === id);
+    }, [apps]);
+
+    const getAppVersions = useCallback(async (appId: string): Promise<AppVersion[]> => {
+        const app = getAppById(appId);
+        if (!app || !app.winget || app.winget === 'na') {
+            return [];
+        }
+
+        const cached = versionCache[appId];
+        if (cached && Date.now() - cached.timestamp < VERSION_CACHE_TTL) {
+            return cached.versions;
+        }
+
+        setLoadingVersions(prev => new Set(prev).add(appId));
+
+        try {
+            const backendMethod = window.go?.app?.App?.GetAppVersions;
+            let versions: AppVersion[];
+
+            if (backendMethod) {
+                versions = await backendMethod(appId);
+            } else {
+                versions = [
+                    { version: 'latest', isLatest: true, source: 'winget' }
+                ];
+            }
+            
+            setVersionCache(prev => ({
+                ...prev,
+                [appId]: {
+                    versions,
+                    timestamp: Date.now()
+                }
+            }));
+
+            return versions;
+        } catch (error) {
+            console.error('Failed to fetch versions:', error);
+            return [{ version: 'latest', isLatest: true, source: 'winget' }];
+        } finally {
+            setLoadingVersions(prev => {
+                const next = new Set(prev);
+                next.delete(appId);
+                return next;
+            });
+        }
+    }, [versionCache, getAppById]);
+
+    const checkConflicts = useCallback(async (appId: string): Promise<ConflictCheckResult> => {
+        const app = getAppById(appId);
+        if (!app) {
+            return {
+                hasConflict: false,
+                conflictType: 'none',
+                message: ''
+            };
+        }
+
+        const isInstalled = installedApps.has(appId);
+        
+        if (!isInstalled) {
+            return {
+                hasConflict: false,
+                conflictType: 'none',
+                message: ''
+            };
+        }
+
+        const backendMethod = window.go?.app?.App?.CheckConflicts;
+        
+        if (backendMethod) {
+            try {
+                return await backendMethod(appId);
+            } catch (error) {
+                console.error('Failed to check conflicts:', error);
+            }
+        }
+
+        if (appsWithUpdates.has(appId)) {
+            return {
+                hasConflict: true,
+                conflictType: 'version_mismatch',
+                message: 'An update is available for this application. You can update to the latest version.',
+                availableVersion: 'latest'
+            };
+        }
+
+        return {
+            hasConflict: true,
+            conflictType: 'version_mismatch',
+            message: 'This application is already installed. Installing again may update or overwrite the current installation.',
+            conflictingApps: [app.content]
+        };
+    }, [getAppById, installedApps, appsWithUpdates]);
+
+    const isLoadingVersionsForApp = useCallback((appId: string): boolean => {
+        return loadingVersions.has(appId);
+    }, [loadingVersions]);
+
     return {
         apps,
         filteredApps,
@@ -144,11 +288,16 @@ export function useInstallManager() {
         appsWithUpdates,
         toggleApp,
         install,
+        installWithVersion,
         uninstall,
         upgrade,
         selectAll,
         clearSelection,
         refreshInstalled,
-        isLoading
+        isLoading,
+        getAppById,
+        getAppVersions,
+        checkConflicts,
+        isLoadingVersionsForApp
     };
 }

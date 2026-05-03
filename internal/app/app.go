@@ -210,3 +210,116 @@ func (a *App) emitStatus(id, status, message, logs string) {
 		Logs:    logs,
 	})
 }
+
+func (a *App) GetAppVersions(id string) []models.AppVersion {
+	app, ok := a.repo.GetByID(id)
+	if !ok || app.Winget == "" || app.Winget == "na" {
+		return []models.AppVersion{}
+	}
+	return a.installer.GetAppVersions(a.ctx, app.Winget)
+}
+
+func (a *App) GetInstalledVersion(id string) string {
+	app, ok := a.repo.GetByID(id)
+	if !ok || app.Winget == "" || app.Winget == "na" {
+		return ""
+	}
+	return a.installer.GetInstalledVersion(a.ctx, app.Winget)
+}
+
+func (a *App) InstallAppWithVersion(id string, version string) {
+	if !a.installer.CheckWinget() {
+		a.emitStatus(id, "failed", "Winget not found", "Please install Winget to use this application.")
+		return
+	}
+
+	app, ok := a.repo.GetByID(id)
+	if !ok || app.Winget == "" || app.Winget == "na" {
+		a.emitStatus(id, "failed", "Invalid Winget ID", "")
+		return
+	}
+
+	go func() {
+		var currentLogs strings.Builder
+		a.emitStatus(app.ID, "installing", "Installing...", "")
+
+		var output string
+		var err error
+
+		if version != "" && version != "latest" {
+			output, err = a.installer.InstallWithVersion(a.ctx, app, version, func(line string) {
+				currentLogs.WriteString(line + "\n")
+				a.emitStatus(app.ID, "installing", "Installing...", currentLogs.String())
+			})
+		} else {
+			output, err = a.installer.Install(a.ctx, app, func(line string) {
+				currentLogs.WriteString(line + "\n")
+				a.emitStatus(app.ID, "installing", "Installing...", currentLogs.String())
+			})
+		}
+
+		if err != nil {
+			msg := a.installer.GetCleanErrorMessage(err, output)
+			a.emitStatus(app.ID, "failed", msg, output)
+			slog.Error("Failed to install app", "id", app.ID, "error", err)
+		} else {
+			a.emitStatus(app.ID, "completed", "Done", output)
+			slog.Info("Successfully installed app", "id", app.ID)
+		}
+
+		runtime.EventsEmit(a.ctx, "all_installations_finished", true)
+	}()
+}
+
+func (a *App) CheckConflicts(id string) models.ConflictCheckResult {
+	app, ok := a.repo.GetByID(id)
+	if !ok {
+		return models.ConflictCheckResult{
+			HasConflict:  false,
+			ConflictType: "none",
+			Message:      "",
+		}
+	}
+
+	isInstalled := a.installer.IsInstalled(a.ctx, app.Winget)
+
+	if !isInstalled {
+		return models.ConflictCheckResult{
+			HasConflict:  false,
+			ConflictType: "none",
+			Message:      "",
+		}
+	}
+
+	installedVersion := a.installer.GetInstalledVersion(a.ctx, app.Winget)
+	availableVersions := a.installer.GetAppVersions(a.ctx, app.Winget)
+
+	var latestVersion string
+	for _, v := range availableVersions {
+		if v.IsLatest {
+			latestVersion = v.Version
+			break
+		}
+	}
+	if latestVersion == "" && len(availableVersions) > 0 {
+		latestVersion = availableVersions[0].Version
+	}
+
+	if installedVersion != "" && installedVersion != latestVersion && latestVersion != "" && latestVersion != "latest" {
+		return models.ConflictCheckResult{
+			HasConflict:      true,
+			ConflictType:     "version_mismatch",
+			Message:          "This application is already installed with a different version. Installing a new version may overwrite the current installation.",
+			InstalledVersion: installedVersion,
+			AvailableVersion: latestVersion,
+			ConflictingApps:  []string{app.Content},
+		}
+	}
+
+	return models.ConflictCheckResult{
+		HasConflict:  true,
+		ConflictType: "version_mismatch",
+		Message:      "This application is already installed. Installing again may update or overwrite the current installation.",
+		ConflictingApps: []string{app.Content},
+	}
+}

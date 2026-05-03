@@ -6,8 +6,10 @@ interface AppListItemProps {
     isSelected: boolean;
     isInstalled: boolean;
     hasUpdate?: boolean;
+    isActive?: boolean;
     status?: InstallStatus;
     onToggle: (id: string) => void;
+    onSelectDetail: (id: string) => void;
     onUninstall: (id: string) => void;
     onUpgrade: (id: string) => void;
 }
@@ -17,11 +19,23 @@ export const AppListItem: React.FC<AppListItemProps> = React.memo(({
     isSelected, 
     isInstalled,
     hasUpdate,
+    isActive,
     status, 
     onToggle, 
+    onSelectDetail,
     onUninstall,
     onUpgrade,
 }) => {
+    const handleCheckboxClick = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        onToggle(app.id);
+    };
+
+    const handleItemClick = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        onSelectDetail(app.id);
+    };
+
     const handleUninstall = (e: React.MouseEvent) => {
         e.stopPropagation();
         onUninstall(app.id);
@@ -34,10 +48,10 @@ export const AppListItem: React.FC<AppListItemProps> = React.memo(({
 
     return (
         <div 
-            className={`app-list-item ${isSelected ? 'selected' : ''} ${isInstalled ? 'installed' : ''} ${hasUpdate ? 'has-update' : ''}`} 
-            onClick={() => onToggle(app.id)}
+            className={`app-list-item ${isSelected ? 'selected' : ''} ${isInstalled ? 'installed' : ''} ${hasUpdate ? 'has-update' : ''} ${isActive ? 'active-detail' : ''}`} 
+            onClick={handleItemClick}
         >
-            <div className="col-selection">
+            <div className="col-selection" onClick={handleCheckboxClick}>
                 <input 
                     type="checkbox" 
                     checked={isSelected}
@@ -49,6 +63,7 @@ export const AppListItem: React.FC<AppListItemProps> = React.memo(({
             <div className="col-name">
                 <div className="app-name-wrapper">
                     <h3>{app.content}</h3>
+                    {app.foss && <span className="foss-indicator" title="Open Source">🔓</span>}
                 </div>
             </div>
 
@@ -89,6 +104,7 @@ export const AppListItem: React.FC<AppListItemProps> = React.memo(({
                             Uninstall
                         </button>
                     )}
+                    <span className="detail-indicator" title="Click to view details">›</span>
                 </div>
             </div>
         </div>
