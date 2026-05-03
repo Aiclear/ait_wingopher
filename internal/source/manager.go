@@ -99,7 +99,7 @@ func (m *Manager) getDefaultSources() []models.Source {
 }
 
 func (m *Manager) GetSystemWingetSources(ctx context.Context) ([]models.Source, error) {
-	cmd := exec.CommandContext(ctx, "winget", "source", "list", "--accept-source-agreements")
+	cmd := exec.CommandContext(ctx, "winget", "source", "list", "--disable-interactivity")
 	cmd.SysProcAttr = getSysProcAttr()
 
 	output, err := cmd.CombinedOutput()
@@ -153,7 +153,12 @@ func (m *Manager) parseWingetSourceOutput(output string) []models.Source {
 }
 
 func (m *Manager) AddSource(ctx context.Context, name string, url string, sourceType models.SourceType) error {
-	args := []string{"source", "add", "--name", name, "--arg", url, "--type", "Microsoft.Winget.Source", "--accept-source-agreements"}
+	args := []string{"source", "add", "--name", name, "--arg", url, "--accept-source-agreements", "--disable-interactivity"}
+
+	if sourceType == models.SourceTypeWinget {
+		args = append(args, "--type", "Microsoft.PreIndexed.Package")
+	}
+
 	cmd := exec.CommandContext(ctx, "winget", args...)
 	cmd.SysProcAttr = getSysProcAttr()
 
@@ -166,7 +171,7 @@ func (m *Manager) AddSource(ctx context.Context, name string, url string, source
 }
 
 func (m *Manager) RemoveSource(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, "winget", "source", "remove", "--name", name, "--accept-source-agreements")
+	cmd := exec.CommandContext(ctx, "winget", "source", "remove", "--name", name, "--disable-interactivity")
 	cmd.SysProcAttr = getSysProcAttr()
 
 	output, err := cmd.CombinedOutput()
@@ -178,7 +183,7 @@ func (m *Manager) RemoveSource(ctx context.Context, name string) error {
 }
 
 func (m *Manager) UpdateSource(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, "winget", "source", "update", "--name", name, "--accept-source-agreements")
+	cmd := exec.CommandContext(ctx, "winget", "source", "update", "--name", name, "--disable-interactivity")
 	cmd.SysProcAttr = getSysProcAttr()
 
 	output, err := cmd.CombinedOutput()
@@ -190,7 +195,7 @@ func (m *Manager) UpdateSource(ctx context.Context, name string) error {
 }
 
 func (m *Manager) ResetSource(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, "winget", "source", "reset", "--name", name, "--accept-source-agreements")
+	cmd := exec.CommandContext(ctx, "winget", "source", "reset", "--name", name, "--disable-interactivity")
 	cmd.SysProcAttr = getSysProcAttr()
 
 	output, err := cmd.CombinedOutput()
