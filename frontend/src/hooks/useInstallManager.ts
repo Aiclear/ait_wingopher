@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { GetApps, InstallApps, UninstallApp, IsAdmin, CheckWinget, CheckInstalled, GetInstalledApps, GetAppsWithUpdates, UpgradeApp } from "../../wailsjs/go/app/App";
+import { GetApps, InstallApps, UninstallApp, IsAdmin, CheckWinget, CheckInstalled, GetInstalledApps, GetAppsWithUpdates, UpgradeApp, GetSources, SaveSources, GetSystemSources, AddSystemSource, RemoveSystemSource, UpdateSystemSource, GetAppsBySource } from "../../wailsjs/go/app/App";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
-import { AppData, InstallStatus } from '../types';
+import { AppData, InstallStatus, Source } from '../types';
 
 export function useInstallManager() {
     const [apps, setApps] = useState<AppData[]>([]);
@@ -14,6 +14,11 @@ export function useInstallManager() {
     const [installedApps, setInstalledApps] = useState<Set<string>>(new Set());
     const [appsWithUpdates, setAppsWithUpdates] = useState<Set<string>>(new Set());
     const [isLoading, setIsLoading] = useState(true);
+    
+    const [sources, setSources] = useState<Source[]>([]);
+    const [selectedSource, setSelectedSource] = useState<string>('All');
+    const [systemSources, setSystemSources] = useState<Source[]>([]);
+    const [isSourcesLoading, setIsSourcesLoading] = useState(false);
 
     const refreshInstalled = useCallback(async () => {
         const [installed, updates] = await Promise.all([
@@ -22,6 +27,22 @@ export function useInstallManager() {
         ]);
         setInstalledApps(new Set(installed));
         setAppsWithUpdates(new Set(updates));
+    }, []);
+
+    const loadSources = useCallback(async () => {
+        setIsSourcesLoading(true);
+        try {
+            const [savedSources, sysSources] = await Promise.all([
+                GetSources(),
+                GetSystemSources()
+            ]);
+            setSources(savedSources);
+            setSystemSources(sysSources);
+        } catch (error) {
+            console.error('Failed to load sources:', error);
+        } finally {
+            setIsSourcesLoading(false);
+        }
     }, []);
 
     useEffect(() => {
@@ -34,6 +55,7 @@ export function useInstallManager() {
             const data = await GetApps();
             setApps(data);
             await refreshInstalled();
+            await loadSources();
             setIsLoading(false);
         };
 
@@ -83,7 +105,21 @@ export function useInstallManager() {
             statusOff();
             finishedOff();
         };
-    }, [refreshInstalled]);
+    }, [refreshInstalled, loadSources]);
+
+    const enabledSourceIDs = useMemo(() => {
+        return sources.filter(s => s.enabled).map(s => s.id);
+    }, [sources]);
+
+    const availableSources = useMemo(() => {
+        const sourceSet = new Set<string>();
+        apps.forEach(app => {
+            if (app.source) {
+                sourceSet.add(app.source);
+            }
+        });
+        return ['All', ...Array.from(sourceSet).sort()];
+    }, [apps]);
 
     const categories = useMemo(() => {
         return ['All', ...Array.from(new Set(apps.map(a => a.category))).sort()];
@@ -94,9 +130,13 @@ export function useInstallManager() {
             const matchesSearch = app.content.toLowerCase().includes(search.toLowerCase()) ||
                 app.description.toLowerCase().includes(search.toLowerCase());
             const matchesCategory = selectedCategory === 'All' || app.category === selectedCategory;
-            return matchesSearch && matchesCategory;
+            const matchesSource = selectedSource === 'All' || app.source === selectedSource;
+            const matchesEnabledSource = enabledSourceIDs.length === 0 || 
+                (app.source && enabledSourceIDs.includes(app.source));
+            
+            return matchesSearch && matchesCategory && matchesSource && matchesEnabledSource;
         }).sort((a, b) => a.content.localeCompare(b.content));
-    }, [apps, search, selectedCategory]);
+    }, [apps, search, selectedCategory, selectedSource, enabledSourceIDs]);
 
     const toggleApp = useCallback((id: string) => {
         setSelectedApps(prev => {
@@ -128,6 +168,36 @@ export function useInstallManager() {
         setSelectedApps(new Set());
     }, []);
 
+    const toggleSource = useCallback((sourceId: string) => {
+        setSources(prev => {
+            const updated = prev.map(s => 
+                s.id === sourceId ? { ...s, enabled: !s.enabled } : s
+            );
+            SaveSources(updated);
+            return updated;
+        });
+    }, []);
+
+    const addSource = useCallback(async (name: string, url: string, sourceType: string) => {
+        const success = await AddSystemSource(name, url, sourceType);
+        if (success) {
+            await loadSources();
+        }
+        return success;
+    }, [loadSources]);
+
+    const removeSource = useCallback(async (name: string) => {
+        const success = await RemoveSystemSource(name);
+        if (success) {
+            await loadSources();
+        }
+        return success;
+    }, [loadSources]);
+
+    const refreshSystemSource = useCallback(async (name: string) => {
+        return await UpdateSystemSource(name);
+    }, []);
+
     return {
         apps,
         filteredApps,
@@ -149,6 +219,17 @@ export function useInstallManager() {
         selectAll,
         clearSelection,
         refreshInstalled,
-        isLoading
+        isLoading,
+        sources,
+        systemSources,
+        selectedSource,
+        setSelectedSource,
+        availableSources,
+        toggleSource,
+        addSource,
+        removeSource,
+        refreshSystemSource,
+        loadSources,
+        isSourcesLoading
     };
 }

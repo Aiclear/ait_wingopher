@@ -7,6 +7,7 @@ import { AppListItem } from './components/AppListItem';
 import { Terminal } from './components/Terminal';
 import { Splash } from './components/Splash';
 import { ConfirmModal } from './components/ConfirmModal';
+import { SourceSettings } from './components/SourceSettings';
 
 function App() {
     const {
@@ -29,11 +30,23 @@ function App() {
         selectAll,
         clearSelection,
         refreshInstalled,
-        isLoading
+        isLoading,
+        sources,
+        systemSources,
+        selectedSource,
+        setSelectedSource,
+        availableSources,
+        toggleSource,
+        addSource,
+        removeSource,
+        refreshSystemSource,
+        loadSources,
+        isSourcesLoading
     } = useInstallManager();
 
     const [showTerminal, setShowTerminal] = useState(false);
     const [confirmUninstall, setConfirmUninstall] = useState<{id: string, name: string} | null>(null);
+    const [showSourceSettings, setShowSourceSettings] = useState(false);
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
         return localStorage.getItem('sidebar_collapsed') === 'true';
     });
@@ -118,6 +131,33 @@ function App() {
                     canInstall={hasWinget}
                 />
                 
+                <div className="filter-bar">
+                    <div className="filter-section">
+                        <label className="filter-label">Source:</label>
+                        <div className="source-filter-dropdown">
+                            <select 
+                                value={selectedSource}
+                                onChange={(e) => setSelectedSource(e.target.value)}
+                                className="filter-select"
+                            >
+                                {availableSources.map(source => (
+                                    <option key={source} value={source}>
+                                        {source === 'All' ? 'All Sources' : 
+                                         source === 'winget' ? '📦 Winget Repository' :
+                                         source === 'msstore' ? '🏪 Microsoft Store' : source}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+                    <button 
+                        className="secondary-btn source-settings-btn"
+                        onClick={() => setShowSourceSettings(true)}
+                    >
+                        ⚙️ Manage Sources
+                    </button>
+                </div>
+                
                 <div className="app-list-header">
                     <div className="col-selection"></div>
                     <div className="col-name">Name</div>
@@ -173,6 +213,19 @@ function App() {
                         message={`Are you sure you want to uninstall ${confirmUninstall.name}?`}
                         onConfirm={confirmAction}
                         onCancel={() => setConfirmUninstall(null)}
+                    />
+                )}
+
+                {showSourceSettings && (
+                    <SourceSettings
+                        sources={sources}
+                        systemSources={systemSources}
+                        onToggleSource={toggleSource}
+                        onAddSource={addSource}
+                        onRemoveSource={removeSource}
+                        onRefreshSource={refreshSystemSource}
+                        onClose={() => setShowSourceSettings(false)}
+                        isLoading={isSourcesLoading}
                     />
                 )}
             </main>
