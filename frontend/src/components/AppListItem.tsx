@@ -1,6 +1,12 @@
 import React from 'react';
 import { AppData, InstallStatus } from '../types';
 
+const SOURCE_BADGE_STYLES: Record<string, { label: string; className: string }> = {
+    'winget': { label: 'Winget', className: 'source-badge-winget' },
+    'msstore': { label: 'MS Store', className: 'source-badge-msstore' },
+    'unknown': { label: 'Unknown', className: 'source-badge-unknown' },
+};
+
 interface AppListItemProps {
     app: AppData;
     isSelected: boolean;
@@ -32,6 +38,8 @@ export const AppListItem: React.FC<AppListItemProps> = React.memo(({
         onUpgrade(app.id);
     };
 
+    const sourceInfo = app.source ? SOURCE_BADGE_STYLES[app.source] : null;
+
     return (
         <div 
             className={`app-list-item ${isSelected ? 'selected' : ''} ${isInstalled ? 'installed' : ''} ${hasUpdate ? 'has-update' : ''}`} 
@@ -49,6 +57,14 @@ export const AppListItem: React.FC<AppListItemProps> = React.memo(({
             <div className="col-name">
                 <div className="app-name-wrapper">
                     <h3>{app.content}</h3>
+                    {sourceInfo && (
+                        <span 
+                            className={`source-badge ${sourceInfo.className}`}
+                            title={app.source_name || app.source}
+                        >
+                            {sourceInfo.label}
+                        </span>
+                    )}
                 </div>
             </div>
 
