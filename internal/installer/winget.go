@@ -290,7 +290,7 @@ func (i *WingetInstaller) GetAppVersions(ctx context.Context, wingetID string) [
 		return []models.AppVersion{}
 	}
 
-	versions := []models.AppVersion{
+	defaultVersions := []models.AppVersion{
 		{
 			Version:  "latest",
 			IsLatest: true,
@@ -298,80 +298,88 @@ func (i *WingetInstaller) GetAppVersions(ctx context.Context, wingetID string) [
 		},
 	}
 
-	cmd := exec.CommandContext(ctx, "cmd", "/c", "set Microsoft.Winget.Settings_TermWidth=500 && chcp 65001 > nul && winget show --id", wingetID, "--exact")
+	cmd := exec.CommandContext(ctx, "cmd", "/c", "set Microsoft.Winget.Settings_TermWidth=500 && chcp 65001 > nul && winget show --id", wingetID, "--exact", "--versions")
 	cmd.SysProcAttr = getSysProcAttr()
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return versions
+		return defaultVersions
 	}
 
-	parsedVersions := i.parseVersionsFromShowOutput(string(output))
+	parsedVersions := i.parseVersionsFromVersionsOutput(string(output))
 	if len(parsedVersions) > 0 {
 		return parsedVersions
 	}
 
-	return versions
+	return defaultVersions
 }
 
-func (i *WingetInstaller) parseVersionsFromShowOutput(output string) []models.AppVersion {
+func (i *WingetInstaller) parseVersionsFromVersionsOutput(output string) []models.AppVersion {
 	output = strings.ReplaceAll(output, "\r", "")
 	lines := strings.Split(output, "\n")
 
 	versions := []models.AppVersion{}
-	var currentVersion string
-	var foundVersionSection bool
+	var headerLineIndex = -1
+	var separatorLineIndex = -1
 
-	for _, line := range lines {
+	for idx, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-
 		lowerLine := strings.ToLower(trimmed)
 
-		if strings.Contains(lowerLine, "version") && !strings.Contains(lowerLine, "available") {
-			parts := strings.SplitN(trimmed, ":", 2)
-			if len(parts) == 2 {
-				version := strings.TrimSpace(parts[1])
-				if version != "" && i.looksLikeVersion(version) {
-					currentVersion = version
-				}
-			}
+		if strings.Contains(lowerLine, "version") && strings.Contains(lowerLine, "source") {
+			headerLineIndex = idx
 		}
 
-		if strings.Contains(lowerLine, "available versions") || strings.Contains(lowerLine, "versions") {
-			foundVersionSection = true
-			continue
+		if headerLineIndex >= 0 && strings.HasPrefix(trimmed, "-") && strings.Contains(trimmed, "-") && len(trimmed) > 5 {
+			separatorLineIndex = idx
+			break
 		}
+	}
 
-		if foundVersionSection && strings.Contains(trimmed, ".") {
-			fields := strings.Fields(trimmed)
-			for _, field := range fields {
-				if i.looksLikeVersion(field) && field != currentVersion {
-					versions = append(versions, models.AppVersion{
-						Version:  field,
-						IsLatest: field == currentVersion,
-						Source:   "winget",
-					})
-				}
+	if separatorLineIndex < 0 {
+		for idx, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "-") && len(trimmed) > 10 {
+				separatorLineIndex = idx
 			}
 		}
 	}
 
-	if currentVersion != "" {
-		hasLatest := false
-		for _, v := range versions {
-			if v.Version == currentVersion {
-				hasLatest = true
-				break
+	for idx := separatorLineIndex + 1; idx < len(lines); idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+			continue
+		}
+
+		if strings.Contains(strings.ToLower(trimmed), "found") ||
+			strings.Contains(strings.ToLower(trimmed), "package") ||
+			strings.Contains(strings.ToLower(trimmed), "failed") ||
+			strings.Contains(strings.ToLower(trimmed), "error") {
+			continue
+		}
+
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 1 {
+			versionStr := fields[0]
+			if i.looksLikeVersion(versionStr) {
+				isLatest := len(versions) == 0
+				source := "winget"
+				if len(fields) >= 2 {
+					source = fields[len(fields)-1]
+				}
+
+				versions = append(versions, models.AppVersion{
+					Version:  versionStr,
+					IsLatest: isLatest,
+					Source:   source,
+				})
 			}
 		}
-		if !hasLatest {
-			versions = append([]models.AppVersion{{
-				Version:  currentVersion,
-				IsLatest: true,
-				Source:   "winget",
-			}}, versions...)
+	}
+
+	if len(versions) > 0 && versions[0].IsLatest {
+		latestVersion := versions[0].Version
+		for idx := range versions {
+			versions[idx].IsLatest = versions[idx].Version == latestVersion
 		}
 	}
 
