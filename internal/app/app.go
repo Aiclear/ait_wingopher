@@ -8,21 +8,88 @@ import (
 	"wingopher/internal/installer"
 	"wingopher/internal/models"
 	"wingopher/internal/repository"
+	"wingopher/internal/source"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type App struct {
-	ctx       context.Context
-	repo      repository.Repository
-	installer installer.Installer
+	ctx           context.Context
+	repo          repository.Repository
+	installer     installer.Installer
+	sourceManager *source.Manager
 }
 
-func NewApp(repo repository.Repository, inst installer.Installer) *App {
+func NewApp(repo repository.Repository, inst installer.Installer, sourceMgr *source.Manager) *App {
 	return &App{
-		repo:      repo,
-		installer: inst,
+		repo:          repo,
+		installer:     inst,
+		sourceManager: sourceMgr,
 	}
+}
+
+func (a *App) GetSources() []models.Source {
+	sources, err := a.sourceManager.LoadSources()
+	if err != nil {
+		slog.Error("Failed to load sources", "error", err)
+		return []models.Source{}
+	}
+	return sources
+}
+
+func (a *App) SaveSources(sources []models.Source) bool {
+	if err := a.sourceManager.SaveSources(sources); err != nil {
+		slog.Error("Failed to save sources", "error", err)
+		return false
+	}
+	return true
+}
+
+func (a *App) GetSystemSources() []models.Source {
+	sources, err := a.sourceManager.GetSystemWingetSources(a.ctx)
+	if err != nil {
+		slog.Error("Failed to get system sources", "error", err)
+		return []models.Source{}
+	}
+	return sources
+}
+
+func (a *App) AddSystemSource(name string, url string, sourceType string) bool {
+	var st models.SourceType
+	switch sourceType {
+	case "winget":
+		st = models.SourceTypeWinget
+	case "msstore":
+		st = models.SourceTypeMSStore
+	default:
+		st = models.SourceTypeCustom
+	}
+
+	if err := a.sourceManager.AddSource(a.ctx, name, url, st); err != nil {
+		slog.Error("Failed to add system source", "error", err)
+		return false
+	}
+	return true
+}
+
+func (a *App) RemoveSystemSource(name string) bool {
+	if err := a.sourceManager.RemoveSource(a.ctx, name); err != nil {
+		slog.Error("Failed to remove system source", "error", err)
+		return false
+	}
+	return true
+}
+
+func (a *App) UpdateSystemSource(name string) bool {
+	if err := a.sourceManager.UpdateSource(a.ctx, name); err != nil {
+		slog.Error("Failed to update system source", "error", err)
+		return false
+	}
+	return true
+}
+
+func (a *App) GetAppsBySource(sourceID string) []models.AppData {
+	return a.repo.GetBySource(sourceID)
 }
 
 func (a *App) Startup(ctx context.Context) {
