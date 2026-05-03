@@ -20,13 +20,18 @@ var assets embed.FS
 func main() {
 	// Initialize dependencies
 	repo := repository.NewAppRepository()
+	favRepo, err := repository.NewJSONFavoritesRepository()
+	if err != nil {
+		slog.Error("Failed to initialize favorites repository", "error", err)
+		os.Exit(1)
+	}
 	inst := installer.NewWingetInstaller()
 
 	// Create an instance of the app structure
-	a := app.NewApp(repo, inst)
+	a := app.NewApp(repo, favRepo, inst)
 
 	// Create application with options
-	err := wails.Run(&options.App{
+	err = wails.Run(&options.App{
 		Title:         "WinGopher",
 		Width:         1200,
 		Height:        800,

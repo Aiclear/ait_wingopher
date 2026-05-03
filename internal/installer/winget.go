@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
 	"strings"
 	"wingopher/internal/models"
@@ -14,6 +15,7 @@ type Installer interface {
 	IsAdmin() bool
 	CheckWinget() bool
 	Install(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
+	InstallWithOptions(ctx context.Context, app models.AppData, installDir string, customArgs string, onLog func(string)) (string, error)
 	Uninstall(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
 	Upgrade(ctx context.Context, app models.AppData, onLog func(string)) (string, error)
 	GetAppsWithUpdates(ctx context.Context) (map[string]bool, error)
@@ -47,6 +49,28 @@ func (i *WingetInstaller) Install(ctx context.Context, app models.AppData, onLog
 	if source := i.determineSource(app.Winget); source != "" {
 		args = append(args, "--source", source)
 	}
+	return i.runWingetCommand(ctx, args, onLog)
+}
+
+func (i *WingetInstaller) InstallWithOptions(ctx context.Context, app models.AppData, installDir string, customArgs string, onLog func(string)) (string, error) {
+	args := []string{"install", "--id", app.Winget, "--exact", "--silent", "--accept-source-agreements", "--accept-package-agreements"}
+	source := i.determineSource(app.Winget)
+	if source != "" {
+		args = append(args, "--source", source)
+	}
+
+	if installDir != "" && source == "winget" {
+		args = append(args, "--location", installDir)
+	} else if installDir != "" && source == "msstore" {
+		slog.Warn("Skipping --location parameter for MS Store app", "app", app.Winget)
+	}
+
+	if customArgs != "" {
+		extraArgs := strings.Fields(customArgs)
+		args = append(args, extraArgs...)
+	}
+
+	slog.Info("Running winget install", "args", args)
 	return i.runWingetCommand(ctx, args, onLog)
 }
 

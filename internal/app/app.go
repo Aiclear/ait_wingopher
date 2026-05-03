@@ -13,15 +13,17 @@ import (
 )
 
 type App struct {
-	ctx       context.Context
-	repo      repository.Repository
-	installer installer.Installer
+	ctx           context.Context
+	repo          repository.Repository
+	favoritesRepo repository.FavoritesRepository
+	installer     installer.Installer
 }
 
-func NewApp(repo repository.Repository, inst installer.Installer) *App {
+func NewApp(repo repository.Repository, favoritesRepo repository.FavoritesRepository, inst installer.Installer) *App {
 	return &App{
-		repo:      repo,
-		installer: inst,
+		repo:          repo,
+		favoritesRepo: favoritesRepo,
+		installer:     inst,
 	}
 }
 
@@ -209,4 +211,121 @@ func (a *App) emitStatus(id, status, message, logs string) {
 		Message: message,
 		Logs:    logs,
 	})
+}
+
+func (a *App) GetFavorites() []models.FavoriteWithItems {
+	return a.favoritesRepo.GetAllWithItems()
+}
+
+func (a *App) CreateFavoriteFolder(name, parentID, description string) (models.FavoriteFolder, error) {
+	return a.favoritesRepo.CreateFolder(name, parentID, description)
+}
+
+func (a *App) UpdateFavoriteFolder(id, name, description string) (models.FavoriteFolder, error) {
+	return a.favoritesRepo.UpdateFolder(id, name, description)
+}
+
+func (a *App) DeleteFavoriteFolder(id string, recursive bool) error {
+	return a.favoritesRepo.DeleteFolder(id, recursive)
+}
+
+func (a *App) MoveFavoriteFolder(id, newParentID string) error {
+	return a.favoritesRepo.MoveFolder(id, newParentID)
+}
+
+func (a *App) AddFavoriteItem(folderID, appID, installDir, customArgs string) (models.FavoriteItem, error) {
+	return a.favoritesRepo.AddItem(folderID, appID, installDir, customArgs)
+}
+
+func (a *App) UpdateFavoriteItem(id, installDir, customArgs string, includeInBatch bool) (models.FavoriteItem, error) {
+	return a.favoritesRepo.UpdateItem(id, installDir, customArgs, includeInBatch)
+}
+
+func (a *App) RemoveFavoriteItem(id string) error {
+	return a.favoritesRepo.RemoveItem(id)
+}
+
+func (a *App) MoveFavoriteItem(id, newFolderID string) error {
+	return a.favoritesRepo.MoveItem(id, newFolderID)
+}
+
+func (a *App) InstallAppsWithOptions(options []models.InstallWithOptions) {
+	if !a.installer.CheckWinget() {
+		for _, opt := range options {
+			a.emitStatus(opt.AppID, "failed", "Winget not found", "Please install Winget to use this application.")
+		}
+		return
+	}
+
+	var wg sync.WaitGroup
+	semaphore := make(chan struct{}, 3)
+
+	for _, opt := range options {
+		app, ok := a.repo.GetByID(opt.AppID)
+		if !ok || app.Winget == "" || app.Winget == "na" {
+			a.emitStatus(opt.AppID, "failed", "Invalid Winget ID", "")
+			continue
+		}
+
+		wg.Add(1)
+		go func(app models.AppData, installDir string, customArgs string) {
+			defer wg.Done()
+
+			select {
+			case <-a.ctx.Done():
+				a.emitStatus(app.ID, "failed", "Cancelled", "Installation cancelled.")
+				return
+			case semaphore <- struct{}{}:
+				defer func() { <-semaphore }()
+			}
+
+			var currentLogs strings.Builder
+			a.emitStatus(app.ID, "installing", "Installing...", "")
+
+			output, err := a.installer.InstallWithOptions(a.ctx, app, installDir, customArgs, func(line string) {
+				currentLogs.WriteString(line + "\n")
+				a.emitStatus(app.ID, "installing", "Installing...", currentLogs.String())
+			})
+
+			if err != nil {
+				msg := a.installer.GetCleanErrorMessage(err, output)
+				a.emitStatus(app.ID, "failed", msg, output)
+				slog.Error("Failed to install app", "id", app.ID, "error", err)
+			} else {
+				a.emitStatus(app.ID, "completed", "Done", output)
+				slog.Info("Successfully installed app", "id", app.ID)
+			}
+		}(app, opt.InstallDir, opt.CustomArgs)
+	}
+
+	go func() {
+		wg.Wait()
+		runtime.EventsEmit(a.ctx, "all_installations_finished", true)
+	}()
+}
+
+func (a *App) InstallFavoriteFolder(folderID string) {
+	if !a.installer.CheckWinget() {
+		a.emitStatus(folderID, "failed", "Winget not found", "Please install Winget to use this application.")
+		return
+	}
+
+	items := a.favoritesRepo.GetItemsByFolder(folderID)
+	var options []models.InstallWithOptions
+
+	for _, item := range items {
+		if item.IncludeInBatch {
+			options = append(options, models.InstallWithOptions{
+				AppID:      item.AppID,
+				InstallDir: item.InstallDir,
+				CustomArgs: item.CustomArgs,
+			})
+		}
+	}
+
+	if len(options) == 0 {
+		return
+	}
+
+	a.InstallAppsWithOptions(options)
 }
