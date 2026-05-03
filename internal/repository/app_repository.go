@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"sort"
+	"strings"
 	"wingopher/internal/models"
 )
 
@@ -14,6 +15,8 @@ var appsFS embed.FS
 type Repository interface {
 	GetAll() []models.AppData
 	GetByID(id string) (models.AppData, bool)
+	GetBySource(sourceID string) []models.AppData
+	GetSources() []string
 }
 
 type AppRepository struct {
@@ -43,7 +46,24 @@ func (r *AppRepository) loadApps() {
 
 	for id, app := range rawApps {
 		app.ID = id
+		r.setAppSource(&app)
 		r.apps[id] = app
+	}
+}
+
+func (r *AppRepository) setAppSource(app *models.AppData) {
+	if app.Winget == "" || app.Winget == "na" {
+		app.Source = "unknown"
+		app.SourceName = "Unknown"
+		return
+	}
+
+	if strings.Contains(app.Winget, ".") {
+		app.Source = "winget"
+		app.SourceName = "Winget Community Repository"
+	} else {
+		app.Source = "msstore"
+		app.SourceName = "Microsoft Store"
 	}
 }
 
@@ -53,7 +73,6 @@ func (r *AppRepository) GetAll() []models.AppData {
 		result = append(result, app)
 	}
 
-	// Sort by ID for deterministic output
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].ID < result[j].ID
 	})
@@ -64,4 +83,36 @@ func (r *AppRepository) GetAll() []models.AppData {
 func (r *AppRepository) GetByID(id string) (models.AppData, bool) {
 	app, ok := r.apps[id]
 	return app, ok
+}
+
+func (r *AppRepository) GetBySource(sourceID string) []models.AppData {
+	var result []models.AppData
+	for _, app := range r.apps {
+		if strings.EqualFold(app.Source, sourceID) {
+			result = append(result, app)
+		}
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].ID < result[j].ID
+	})
+
+	return result
+}
+
+func (r *AppRepository) GetSources() []string {
+	sourcesMap := make(map[string]bool)
+	for _, app := range r.apps {
+		if app.Source != "" {
+			sourcesMap[app.Source] = true
+		}
+	}
+
+	sources := make([]string, 0, len(sourcesMap))
+	for s := range sourcesMap {
+		sources = append(sources, s)
+	}
+
+	sort.Strings(sources)
+	return sources
 }

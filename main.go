@@ -7,6 +7,7 @@ import (
 	"wingopher/internal/app"
 	"wingopher/internal/installer"
 	"wingopher/internal/repository"
+	"wingopher/internal/source"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -21,9 +22,10 @@ func main() {
 	// Initialize dependencies
 	repo := repository.NewAppRepository()
 	inst := installer.NewWingetInstaller()
+	sourceMgr := source.NewManager()
 
 	// Create an instance of the app structure
-	a := app.NewApp(repo, inst)
+	a := app.NewApp(repo, inst, sourceMgr)
 
 	// Create application with options
 	err := wails.Run(&options.App{
