@@ -31,7 +31,7 @@ func main() {
 	a := app.NewApp(repo, favRepo, inst)
 
 	// Create application with options
-	err := wails.Run(&options.App{
+	err = wails.Run(&options.App{
 		Title:         "WinGopher",
 		Width:         1200,
 		Height:        800,
